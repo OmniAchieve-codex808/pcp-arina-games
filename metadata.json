@@ -1,0 +1,6 @@
+{
+  "name": "ArcadeForge",
+  "description": "Play, create, and publish 2D indie games in your browser with a visual studio, sandboxed game engine, and global leaderboards.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
