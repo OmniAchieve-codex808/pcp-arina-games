@@ -13,10 +13,8 @@ import {
   getUserByEmail,
   getUserDashboardData,
   listPublicGames,
-  listUserSprites,
   recordPlay,
   registerEmailUser,
-  saveCustomSprite,
   submitGameScore,
   toggleFavorite,
   toggleLike,
@@ -30,13 +28,16 @@ import {
   setSessionCookie,
   type AuthRequest,
 } from './src/middleware/auth.ts';
-import type { GameCategory, GameSceneBlueprint } from './src/shared/gameTypes.ts';
+import type { GameCategory } from './src/shared/gameTypes.ts';
 
 dotenv.config();
 
+const MAX_HTML_BYTES = 2 * 1024 * 1024;
+const MAX_THUMBNAIL_DATA_URL_LEN = 600_000;
+
 const app = express();
 app.set('trust proxy', 1);
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '4mb' }));
 
 function toClientUser(user: NonNullable<AuthRequest['dbUser']>) {
   return {
@@ -49,20 +50,6 @@ function toClientUser(user: NonNullable<AuthRequest['dbUser']>) {
     avatarUrl: user.avatarUrl,
     role: user.role,
   };
-}
-
-function isValidSceneBlueprint(scene: unknown): scene is GameSceneBlueprint {
-  if (!scene || typeof scene !== 'object') return false;
-  const s = scene as GameSceneBlueprint;
-  return (
-    typeof s.width === 'number' &&
-    typeof s.height === 'number' &&
-    typeof s.gravity === 'number' &&
-    Array.isArray(s.objects) &&
-    Array.isArray(s.rules) &&
-    s.objects.length <= 200 &&
-    s.rules.length <= 80
-  );
 }
 
 app.get('/api/health', (_req, res) => {
@@ -162,6 +149,25 @@ app.get('/api/games', optionalAuth, async (req: AuthRequest, res) => {
   }
 });
 
+app.get('/api/games/:slugOrId/raw', optionalAuth, async (req: AuthRequest, res) => {
+  try {
+    const identifier = String(req.params['slugOrId'] || '');
+    const game = await getGameBySlugOrId(identifier, req.dbUser?.id);
+    if (!game || !game.htmlContent) {
+      res.status(404).type('text/plain').send('Game not found.');
+      return;
+    }
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Content-Security-Policy', 'sandbox allow-scripts;');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(game.htmlContent);
+  } catch {
+    res.status(500).type('text/plain').send('Failed to load HTML5 game.');
+  }
+});
+
 app.get('/api/games/:slugOrId', optionalAuth, async (req: AuthRequest, res) => {
   try {
     const identifier = String(req.params['slugOrId'] || '');
@@ -186,22 +192,28 @@ app.post('/api/games', requireAuth, async (req: AuthRequest, res) => {
       category,
       controlsGuide,
       thumbnailUrl,
-      sceneJson,
+      htmlContent,
       isPublished,
     } = req.body ?? {};
     if (typeof title !== 'string' || !title.trim()) {
       res.status(400).json({ error: 'Game title is required.' });
       return;
     }
-    if (!isValidSceneBlueprint(sceneJson)) {
-      res.status(400).json({ error: 'Invalid game scene layout data.' });
+    if (typeof htmlContent !== 'string' || !htmlContent.trim()) {
+      res.status(400).json({ error: 'Please upload or paste a valid HTML5 game file.' });
+      return;
+    }
+    const byteSize = Buffer.byteLength(htmlContent, 'utf8');
+    if (byteSize > MAX_HTML_BYTES) {
+      res.status(400).json({ error: 'HTML5 game file must be under 2 MB.' });
       return;
     }
     const safeThumb =
       typeof thumbnailUrl === 'string' &&
+      thumbnailUrl.length <= MAX_THUMBNAIL_DATA_URL_LEN &&
       (thumbnailUrl === '' ||
         thumbnailUrl.startsWith('/src/assets/images/') ||
-        /^data:image\/(png|jpeg|jpg|webp);base64,/.test(thumbnailUrl))
+        /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/.test(thumbnailUrl))
         ? thumbnailUrl
         : '';
 
@@ -210,18 +222,18 @@ app.post('/api/games', requireAuth, async (req: AuthRequest, res) => {
       creatorId: req.dbUser!.id,
       title,
       description: typeof description === 'string' ? description : '',
-      category: (typeof category === 'string' ? category : 'Platformer') as GameCategory,
+      category: (typeof category === 'string' ? category : 'Arcade') as GameCategory,
       controlsGuide:
         typeof controlsGuide === 'string'
           ? controlsGuide
-          : 'WASD / Arrow Keys to Move, Space for Action',
+          : 'Keyboard, mouse, or touch controls inside the game.',
       thumbnailUrl: safeThumb,
-      sceneJson,
+      htmlContent,
       isPublished: Boolean(isPublished),
     });
     res.json({ game: saved });
   } catch (error) {
-    const msg = error instanceof Error ? error.message : 'Failed to save game.';
+    const msg = error instanceof Error ? error.message : 'Failed to save HTML5 game.';
     res.status(400).json({ error: msg });
   }
 });
@@ -364,31 +376,6 @@ app.get('/api/dashboard', requireAuth, async (req: AuthRequest, res) => {
   } catch (error) {
     const msg = error instanceof Error ? error.message : 'Failed to load dashboard.';
     res.status(500).json({ error: msg });
-  }
-});
-
-app.get('/api/sprites', requireAuth, async (req: AuthRequest, res) => {
-  try {
-    const sprites = await listUserSprites(req.dbUser!.id);
-    res.json({ sprites });
-  } catch (error) {
-    const msg = error instanceof Error ? error.message : 'Failed to load sprites.';
-    res.status(500).json({ error: msg });
-  }
-});
-
-app.post('/api/sprites', requireAuth, async (req: AuthRequest, res) => {
-  try {
-    const { name, dataUrl } = req.body ?? {};
-    if (typeof name !== 'string' || typeof dataUrl !== 'string') {
-      res.status(400).json({ error: 'Sprite name and image data are required.' });
-      return;
-    }
-    const sprite = await saveCustomSprite(req.dbUser!.id, name, dataUrl);
-    res.status(201).json({ sprite });
-  } catch (error) {
-    const msg = error instanceof Error ? error.message : 'Failed to upload sprite.';
-    res.status(400).json({ error: msg });
   }
 });
 

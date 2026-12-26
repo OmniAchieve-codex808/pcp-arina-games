@@ -5,14 +5,13 @@ import { apiFetch, auth, logOutFirebase } from './lib/firebase.ts';
 import { AuthModal, type AuthUser } from './components/AuthModal.tsx';
 import { ExploreArcadePage } from './components/ExploreArcadePage.tsx';
 import { GamePlayerPage } from './components/GamePlayerPage.tsx';
-import { GameStudioPage } from './components/GameStudioPage.tsx';
+import { UploadGamePage } from './components/UploadGamePage.tsx';
 import { LeaderboardsPage } from './components/LeaderboardsPage.tsx';
 import { UserProfilePage } from './components/UserProfilePage.tsx';
 
 function parseRoute(fullPath: string) {
   const url = new URL(fullPath, window.location.origin);
   const path = url.pathname;
-  const remix = url.searchParams.get('remix') || undefined;
 
   if (path.startsWith('/play/')) {
     return { view: 'play' as const, slug: path.slice('/play/'.length) };
@@ -20,11 +19,14 @@ function parseRoute(fullPath: string) {
   if (path.startsWith('/game/')) {
     return { view: 'play' as const, slug: path.slice('/game/'.length) };
   }
-  if (path === '/studio') {
-    return { view: 'studio' as const, slug: undefined, remix };
+  if (path === '/upload' || path === '/studio') {
+    return { view: 'upload' as const, slug: undefined };
+  }
+  if (path.startsWith('/upload/')) {
+    return { view: 'upload' as const, slug: path.slice('/upload/'.length) };
   }
   if (path.startsWith('/studio/')) {
-    return { view: 'studio' as const, slug: path.slice('/studio/'.length), remix };
+    return { view: 'upload' as const, slug: path.slice('/studio/'.length) };
   }
   if (path === '/leaderboards') {
     return { view: 'leaderboards' as const };
@@ -89,7 +91,7 @@ export default function App() {
 
   const navItems = [
     { label: 'Explore', path: '/', active: route.view === 'explore' },
-    { label: 'Create Studio', path: '/studio', active: route.view === 'studio' },
+    { label: 'Upload Game', path: '/upload', active: route.view === 'upload' },
     { label: 'Leaderboards', path: '/leaderboards', active: route.view === 'leaderboards' },
     { label: 'Profile', path: '/profile', active: route.view === 'profile' },
   ];
@@ -205,10 +207,9 @@ export default function App() {
           />
         )}
 
-        {route.view === 'studio' && (
-          <GameStudioPage
+        {route.view === 'upload' && (
+          <UploadGamePage
             editSlugOrId={route.slug}
-            remixSlug={route.remix}
             isSignedIn={Boolean(user)}
             onOpenAuth={() => setAuthModalOpen(true)}
             onNavigate={navigate}
@@ -229,7 +230,7 @@ export default function App() {
       </main>
 
       <footer className="border-t border-slate-800/80 py-6 text-center text-xs text-slate-500">
-        ArcadeForge — Community 2.5D Game Arcade & Visual Creation Studio
+        ArcadeForge — Community HTML5 Game Arcade & Upload Platform
       </footer>
 
       <AuthModal

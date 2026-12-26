@@ -222,11 +222,11 @@ export const UserProfilePage: React.FC<UserProfilePageProps> = ({
 
         <button
           type="button"
-          onClick={() => onNavigate('/studio')}
+          onClick={() => onNavigate('/upload')}
           className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-4 py-2 text-xs font-semibold text-white hover:bg-violet-500 whitespace-nowrap"
         >
           <Plus className="h-3.5 w-3.5" />
-          New Game Project
+          Upload HTML5 Game
         </button>
       </div>
 
@@ -236,16 +236,16 @@ export const UserProfilePage: React.FC<UserProfilePageProps> = ({
         <section className="mt-6">
           {creations.length === 0 ? (
             <div className="rounded-xl border border-slate-800 bg-[#121625] p-10 text-center">
-              <p className="font-display text-lg font-semibold text-white">No projects yet</p>
+              <p className="font-display text-lg font-semibold text-white">No uploads yet</p>
               <p className="mt-1 text-sm text-slate-400">
-                Launch the Game Creation Studio to build and publish your first 2D game.
+                Upload a standalone HTML5 (.html) game to test and publish it to the Arcade.
               </p>
               <button
                 type="button"
-                onClick={() => onNavigate('/studio')}
+                onClick={() => onNavigate('/upload')}
                 className="mt-4 rounded-lg bg-violet-600 px-5 py-2 text-sm font-semibold text-white hover:bg-violet-500"
               >
-                Open Studio
+                Upload Game
               </button>
             </div>
           ) : (
@@ -279,10 +279,10 @@ export const UserProfilePage: React.FC<UserProfilePageProps> = ({
                     <div className="mt-4 flex items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => onNavigate(`/studio/${g.slug}`)}
+                        onClick={() => onNavigate(`/upload/${g.slug}`)}
                         className="flex-1 rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700"
                       >
-                        Edit in Studio
+                        Edit / Replace HTML5
                       </button>
                       {g.isPublished && (
                         <button

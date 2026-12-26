@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Gamepad2, Heart, Play, Search, Wrench } from 'lucide-react';
+import { Gamepad2, Heart, Play, Search, Upload } from 'lucide-react';
 import type { GameSummary } from '../shared/gameTypes.ts';
 import { apiFetch } from '../lib/firebase.ts';
 
@@ -9,7 +9,7 @@ interface ExploreArcadePageProps {
   isSignedIn: boolean;
 }
 
-const CATEGORIES = ['All', 'Platformer', 'Arcade', 'Puzzle', 'Action'] as const;
+const CATEGORIES = ['All', 'Arcade', 'Action', 'Platformer', 'Puzzle', 'Shooter', 'Casual'] as const;
 const SORTS: { key: 'trending' | 'top' | 'new'; label: string }[] = [
   { key: 'trending', label: 'Trending' },
   { key: 'top', label: 'Top Rated' },
@@ -155,11 +155,11 @@ export const ExploreArcadePage: React.FC<ExploreArcadePageProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => onNavigate(`/studio?remix=${featuredGame.slug}`)}
+                  onClick={() => onNavigate('/upload')}
                   className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-800/60 px-4 py-2.5 text-sm font-medium text-slate-200 transition-colors hover:bg-slate-800 whitespace-nowrap"
                 >
-                  <Wrench className="h-4 w-4" />
-                  Remix in Studio
+                  <Upload className="h-4 w-4" />
+                  Upload Game
                 </button>
               </div>
             </div>
@@ -170,7 +170,7 @@ export const ExploreArcadePage: React.FC<ExploreArcadePageProps> = ({
       {/* Search, Categories & Sorting Toolbar */}
       <section className="mt-10 flex flex-col gap-4 border-b border-slate-800/90 pb-6 md:flex-row md:items-center md:justify-between">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1 rounded-lg border border-slate-800 bg-[#121625] p-1">
+          <div className="flex flex-wrap items-center gap-1 rounded-lg border border-slate-800 bg-[#121625] p-1">
             {CATEGORIES.map((cat) => (
               <button
                 key={cat}
@@ -238,14 +238,14 @@ export const ExploreArcadePage: React.FC<ExploreArcadePageProps> = ({
           <div className="rounded-xl border border-slate-800 bg-[#121625] p-12 text-center">
             <p className="font-display text-lg font-semibold text-white">No matching games found</p>
             <p className="mt-1 text-sm text-slate-400">
-              Try clearing your search filter or build a new game in the Studio.
+              Try clearing your search filter or upload a new standalone HTML5 game.
             </p>
             <button
               type="button"
-              onClick={() => onNavigate('/studio')}
+              onClick={() => onNavigate('/upload')}
               className="mt-5 rounded-lg bg-violet-600 px-5 py-2 text-sm font-semibold text-white hover:bg-violet-500"
             >
-              Open Create Studio
+              Upload HTML5 Game
             </button>
           </div>
         ) : (
@@ -285,10 +285,12 @@ export const ExploreArcadePage: React.FC<ExploreArcadePageProps> = ({
 
                   <p className="mt-1.5 text-sm text-slate-400 line-clamp-2">{game.description}</p>
 
-                  <div className="mt-4 flex items-center gap-2 text-xs text-slate-400">
+                  <div className="mt-4 flex flex-wrap items-center gap-2 text-xs text-slate-400">
+                    <span>HTML5</span>
+                    <span aria-hidden="true">·</span>
                     <span>{game.category}</span>
                     <span aria-hidden="true">·</span>
-                    <span>{game.creator.displayName}</span>
+                    <span className="truncate max-w-[110px]">{game.creator.displayName}</span>
                     <span aria-hidden="true">·</span>
                     <span className="tabular-nums">{game.playsCount.toLocaleString()} plays</span>
                   </div>

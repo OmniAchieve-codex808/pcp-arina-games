@@ -1,17 +1,20 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Bookmark,
   Check,
+  ExternalLink,
   Heart,
+  Maximize2,
   MessageSquare,
+  Minimize2,
+  RotateCw,
   Share2,
   Trophy,
-  Wrench,
+  Upload,
 } from 'lucide-react';
 import type { GameComment, GameDetail, LeaderboardEntry } from '../shared/gameTypes.ts';
 import { apiFetch } from '../lib/firebase.ts';
-import { GameCanvasPlayer } from './GameCanvasPlayer.tsx';
 
 interface GamePlayerPageProps {
   slugOrId: string;
@@ -19,6 +22,12 @@ interface GamePlayerPageProps {
   currentUserId?: number;
   onNavigate: (path: string) => void;
   onOpenAuth: () => void;
+}
+
+function formatSize(bytes: number): string {
+  if (!bytes || bytes < 1024) return `${bytes || 0} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
 export const GamePlayerPage: React.FC<GamePlayerPageProps> = ({
@@ -34,14 +43,22 @@ export const GamePlayerPage: React.FC<GamePlayerPageProps> = ({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  const [reloadKey, setReloadKey] = useState(0);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
   const [commentText, setCommentText] = useState('');
   const [postingComment, setPostingComment] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [scoreNotice, setScoreNotice] = useState<string | null>(null);
 
+  const iframeRef = useRef<HTMLIFrameElement>(null);
+  const playerContainerRef = useRef<HTMLDivElement>(null);
+  const recordedPlayIdRef = useRef<number | null>(null);
+
   const loadGame = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setScoreNotice(null);
     try {
       const res = await apiFetch(`/api/games/${encodeURIComponent(slugOrId)}`);
       const data = await res.json();
@@ -49,6 +66,11 @@ export const GamePlayerPage: React.FC<GamePlayerPageProps> = ({
         throw new Error(data.error || 'Game not found.');
       }
       setGame(data.game);
+
+      if (recordedPlayIdRef.current !== data.game.id) {
+        recordedPlayIdRef.current = data.game.id;
+        apiFetch(`/api/games/${data.game.id}/play`, { method: 'POST' }).catch(() => {});
+      }
 
       const [cRes, lRes] = await Promise.all([
         apiFetch(`/api/games/${data.game.id}/comments`),
@@ -69,21 +91,20 @@ export const GamePlayerPage: React.FC<GamePlayerPageProps> = ({
     loadGame();
   }, [loadGame]);
 
-  const handleGameStart = useCallback(() => {
-    if (!game) return;
-    apiFetch(`/api/games/${game.id}/play`, { method: 'POST' }).catch(() => {});
-  }, [game]);
-
   const handleScoreSubmit = useCallback(
     async (score: number) => {
-      if (!game || !isSignedIn || score <= 0) return;
+      if (!game || score <= 0) return;
+      if (!isSignedIn) {
+        setScoreNotice(`Run score: ${score.toLocaleString()}. Sign in to save it to the leaderboard.`);
+        return;
+      }
       try {
         const res = await apiFetch(`/api/games/${game.id}/scores`, {
           method: 'POST',
           body: JSON.stringify({ score }),
         });
         if (res.ok) {
-          setScoreNotice(`Score ${score} saved to leaderboard.`);
+          setScoreNotice(`Score ${score.toLocaleString()} saved to leaderboard.`);
           const lRes = await apiFetch(`/api/games/${game.id}/leaderboard`);
           const lData = await lRes.json();
           setLeaderboard(lData.entries || []);
@@ -94,6 +115,39 @@ export const GamePlayerPage: React.FC<GamePlayerPageProps> = ({
     },
     [game, isSignedIn],
   );
+
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      if (event.source !== iframeRef.current?.contentWindow) return;
+      const payload = event.data as { type?: unknown; score?: unknown } | null;
+      if (!payload || payload.type !== 'ARCADEFORGE_SCORE') return;
+      const numeric = Number(payload.score);
+      if (!Number.isFinite(numeric)) return;
+      const clamped = Math.max(0, Math.min(999999, Math.round(numeric)));
+      if (clamped > 0) {
+        void handleScoreSubmit(clamped);
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [handleScoreSubmit]);
+
+  useEffect(() => {
+    const onFsChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  const toggleFullscreen = async () => {
+    if (!playerContainerRef.current) return;
+    if (document.fullscreenElement) {
+      await document.exitFullscreen().catch(() => {});
+    } else {
+      await playerContainerRef.current.requestFullscreen().catch(() => {});
+    }
+  };
 
   const handleLike = async () => {
     if (!game) return;
@@ -155,7 +209,7 @@ export const GamePlayerPage: React.FC<GamePlayerPageProps> = ({
 
   if (loading) {
     return (
-      <div className="mx-auto max-w-6xl px-6 py-10">
+      <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6">
         <div className="h-[480px] animate-pulse rounded-xl border border-slate-800 bg-[#121625]" />
       </div>
     );
@@ -178,8 +232,8 @@ export const GamePlayerPage: React.FC<GamePlayerPageProps> = ({
   }
 
   return (
-    <div className="mx-auto max-w-6xl px-6 py-8">
-      <div className="mb-5 flex items-center justify-between gap-4">
+    <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <button
           type="button"
           onClick={() => onNavigate('/')}
@@ -193,32 +247,84 @@ export const GamePlayerPage: React.FC<GamePlayerPageProps> = ({
           {currentUserId === game.creator.id && (
             <button
               type="button"
-              onClick={() => onNavigate(`/studio/${game.slug}`)}
+              onClick={() => onNavigate(`/upload/${game.slug}`)}
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/70 px-3.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 whitespace-nowrap"
             >
-              <Wrench className="h-3.5 w-3.5" />
-              Edit Project
+              <Upload className="h-3.5 w-3.5" />
+              Edit Upload
             </button>
           )}
           <button
             type="button"
-            onClick={() => onNavigate(`/studio?remix=${game.slug}`)}
+            onClick={() => onNavigate('/upload')}
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/70 px-3.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 whitespace-nowrap"
           >
-            <Wrench className="h-3.5 w-3.5" />
-            Remix in Studio
+            <Upload className="h-3.5 w-3.5" />
+            Upload Your Game
           </button>
         </div>
       </div>
 
-      {/* Embedded Responsive Game Canvas */}
-      <GameCanvasPlayer
-        title={game.title}
-        controlsGuide={game.controlsGuide}
-        blueprint={game.sceneJson}
-        onGameStart={handleGameStart}
-        onScoreSubmit={handleScoreSubmit}
-      />
+      {/* Sandboxed HTML5 Game Player */}
+      <div
+        ref={playerContainerRef}
+        className="overflow-hidden rounded-2xl border border-slate-800 bg-[#090B12]"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-[#121625] px-4 py-2.5">
+          <div className="flex items-center gap-2 text-xs text-slate-400">
+            <span className="font-medium text-slate-200">{game.title}</span>
+            <span aria-hidden="true">·</span>
+            <span>HTML5 Sandbox</span>
+            <span aria-hidden="true">·</span>
+            <span className="tabular-nums">{formatSize(game.fileSizeBytes)}</span>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setReloadKey((k) => k + 1)}
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-[#0E111D] px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-800"
+            >
+              <RotateCw className="h-3.5 w-3.5" />
+              Reload
+            </button>
+            <a
+              href={`/api/games/${encodeURIComponent(game.slug)}/raw`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-[#0E111D] px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-800"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              Standalone
+            </a>
+            <button
+              type="button"
+              onClick={toggleFullscreen}
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-[#0E111D] px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-800"
+            >
+              {isFullscreen ? (
+                <Minimize2 className="h-3.5 w-3.5" />
+              ) : (
+                <Maximize2 className="h-3.5 w-3.5" />
+              )}
+              {isFullscreen ? 'Exit' : 'Fullscreen'}
+            </button>
+          </div>
+        </div>
+
+        <div className={isFullscreen ? 'h-[calc(100vh-45px)] w-full' : 'aspect-video min-h-[380px] w-full'}>
+          <iframe
+            ref={iframeRef}
+            key={reloadKey}
+            title={game.title}
+            srcDoc={game.htmlContent}
+            sandbox="allow-scripts"
+            allow="autoplay; fullscreen"
+            referrerPolicy="no-referrer"
+            className="h-full w-full border-0 bg-[#090B12]"
+          />
+        </div>
+      </div>
 
       {scoreNotice && (
         <div className="mt-3 rounded-lg border border-emerald-500/30 bg-emerald-950/40 px-4 py-2 text-xs text-emerald-300">
@@ -233,6 +339,10 @@ export const GamePlayerPage: React.FC<GamePlayerPageProps> = ({
             {game.title}
           </h1>
           <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-400">
+            <span>HTML5</span>
+            <span aria-hidden="true">·</span>
+            <span className="tabular-nums">{formatSize(game.fileSizeBytes)}</span>
+            <span aria-hidden="true">·</span>
             <span>{game.category}</span>
             <span aria-hidden="true">·</span>
             <span>Created by {game.creator.displayName} (@{game.creator.handle})</span>

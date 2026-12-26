@@ -9,7 +9,6 @@ import {
   timestamp,
   uniqueIndex,
 } from 'drizzle-orm/pg-core';
-import type { GameSceneBlueprint } from '../shared/gameTypes.ts';
 
 export const users = pgTable('users', {
   id: serial('id').primaryKey(),
@@ -17,7 +16,7 @@ export const users = pgTable('users', {
   email: text('email').notNull().unique(),
   handle: text('handle').notNull().unique(),
   displayName: text('display_name').notNull(),
-  bio: text('bio').notNull().default('Indie game maker and arcade player.'),
+  bio: text('bio').notNull().default('HTML5 game creator and arcade player.'),
   avatarUrl: text('avatar_url')
     .notNull()
     .default('/src/assets/images/creator_avatar_default_1797518111080.jpg'),
@@ -34,12 +33,15 @@ export const games = pgTable('games', {
     .notNull(),
   title: text('title').notNull(),
   description: text('description').notNull().default(''),
-  category: text('category').notNull().default('Platformer'),
+  category: text('category').notNull().default('Arcade'),
   controlsGuide: text('controls_guide')
     .notNull()
-    .default('Arrow Keys or WASD to move, Space to jump or fire.'),
+    .default('Keyboard, mouse, or touch controls inside the game.'),
   thumbnailUrl: text('thumbnail_url').notNull().default(''),
-  sceneJson: jsonb('scene_json').$type<GameSceneBlueprint>().notNull(),
+  htmlContent: text('html_content').notNull().default(''),
+  sourceType: text('source_type').notNull().default('html5'),
+  fileSizeBytes: integer('file_size_bytes').notNull().default(0),
+  sceneJson: jsonb('scene_json').$type<Record<string, unknown> | null>(),
   isPublished: boolean('is_published').notNull().default(false),
   playsCount: integer('plays_count').notNull().default(0),
   likesCount: integer('likes_count').notNull().default(0),
@@ -133,7 +135,6 @@ export const usersRelations = relations(users, ({ many }) => ({
   games: many(games),
   comments: many(comments),
   scores: many(scores),
-  customSprites: many(customSprites),
 }));
 
 export const gamesRelations = relations(games, ({ one, many }) => ({

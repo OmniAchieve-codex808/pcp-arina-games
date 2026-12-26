@@ -3,7 +3,6 @@ import { and, desc, eq, ilike, or, sql } from 'drizzle-orm';
 import { db } from './index.ts';
 import {
   comments,
-  customSprites,
   gameFavorites,
   gameLikes,
   games,
@@ -11,16 +10,15 @@ import {
   scores,
   users,
 } from './schema.ts';
-import { SEED_GAMES } from './seedTemplates.ts';
-import type {
-  CustomSprite,
-  GameCategory,
-  GameComment,
-  GameDetail,
-  GameSceneBlueprint,
-  GameSummary,
-  LeaderboardEntry,
-  PublicUserSummary,
+import { HTML5_SEED_GAMES } from './html5SeedGames.ts';
+import {
+  GAME_CATEGORIES,
+  type GameCategory,
+  type GameComment,
+  type GameDetail,
+  type GameSummary,
+  type LeaderboardEntry,
+  type PublicUserSummary,
 } from '../shared/gameTypes.ts';
 
 function sanitizeHandle(raw: string): string {
@@ -221,15 +219,36 @@ export async function updateUserProfile(
   }
 }
 
-let seededChecked = false;
+const LEGACY_SLUGS = [
+  'aethels-leap',
+  'skys-hard-shard',
+  'nova-drift',
+  'lumina-labyrinth',
+  'citadel-dash',
+];
+
+let html5SeedChecked = false;
 
 export async function ensureStarterGamesSeeded(): Promise<void> {
-  if (seededChecked) return;
+  if (html5SeedChecked) return;
   try {
-    const countRows = await db.select({ count: sql<number>`count(*)::int` }).from(games);
-    const totalGames = countRows[0]?.count ?? 0;
-    if (totalGames > 0) {
-      seededChecked = true;
+    // Purge any legacy blueprint games if they ever reappear
+    await db
+      .delete(games)
+      .where(
+        or(
+          sql`${games.sourceType} != 'html5'`,
+          eq(games.htmlContent, ''),
+          sql`${games.slug} IN ('aethels-leap', 'skys-hard-shard', 'nova-drift', 'lumina-labyrinth', 'citadel-dash')`,
+        ),
+      );
+
+    const existingSlugsRows = await db.select({ slug: games.slug }).from(games);
+    const existingSlugs = new Set(existingSlugsRows.map((r) => r.slug));
+    const missingSeeds = HTML5_SEED_GAMES.filter((s) => !existingSlugs.has(s.slug));
+
+    if (missingSeeds.length === 0) {
+      html5SeedChecked = true;
       return;
     }
 
@@ -249,7 +268,7 @@ export async function ensureStarterGamesSeeded(): Promise<void> {
           email: 'studio@arcadeforge.app',
           handle: 'arcadeforge_collective',
           displayName: 'ArcadeForge Collective',
-          bio: 'Official curated showcase worlds built inside the ArcadeForge 2D Studio.',
+          bio: 'Official curated HTML5 arcade games playable right in the browser.',
           avatarUrl: '/src/assets/images/creator_avatar_default_1797518111080.jpg',
           role: 'curator',
         })
@@ -258,48 +277,48 @@ export async function ensureStarterGamesSeeded(): Promise<void> {
       studioUser = inserted[0] ?? (await getUserByUid(studioUid))!;
     }
 
-    for (const seed of SEED_GAMES) {
-      const existing = await db
-        .select({ id: games.id })
-        .from(games)
-        .where(eq(games.slug, seed.slug))
-        .limit(1);
-      if (existing.length === 0) {
-        const [createdGame] = await db
-          .insert(games)
-          .values({
-            slug: seed.slug,
-            creatorId: studioUser.id,
-            title: seed.title,
-            description: seed.description,
-            category: seed.category,
-            controlsGuide: seed.controlsGuide,
-            thumbnailUrl: seed.thumbnailUrl,
-            sceneJson: seed.sceneJson,
-            isPublished: true,
-            playsCount: seed.playsCount,
-            likesCount: seed.likesCount,
-            ratingAvg: seed.ratingAvg,
-            featured: seed.featured,
-          })
-          .returning();
+    for (const seed of missingSeeds) {
+      const sizeBytes = Buffer.byteLength(seed.htmlContent, 'utf8');
+      const [createdGame] = await db
+        .insert(games)
+        .values({
+          slug: seed.slug,
+          creatorId: studioUser.id,
+          title: seed.title,
+          description: seed.description,
+          category: seed.category,
+          controlsGuide: seed.controlsGuide,
+          thumbnailUrl: seed.thumbnailUrl,
+          sourceType: 'html5',
+          htmlContent: seed.htmlContent,
+          fileSizeBytes: sizeBytes,
+          sceneJson: null,
+          isPublished: true,
+          playsCount: seed.playsCount,
+          likesCount: seed.likesCount,
+          ratingAvg: seed.ratingAvg,
+          featured: seed.featured,
+        })
+        .returning();
 
-        if (createdGame) {
-          await db.insert(scores).values([
-            { gameId: createdGame.id, userId: studioUser.id, score: 450 },
-            { gameId: createdGame.id, userId: studioUser.id, score: 320 },
-          ]);
-          await db.insert(comments).values({
-            gameId: createdGame.id,
-            userId: studioUser.id,
-            body: 'Built and published with the visual rule editor. Try beating the top score or remixing the layout in the Studio!',
-          });
-        }
+      if (createdGame) {
+        await db.insert(scores).values([
+          { gameId: createdGame.id, userId: studioUser.id, score: 450 },
+          { gameId: createdGame.id, userId: studioUser.id, score: 320 },
+        ]);
+        await db.insert(comments).values({
+          gameId: createdGame.id,
+          userId: studioUser.id,
+          body: 'Playable standalone HTML5 game running in a sandboxed iframe. Beat the top score or upload your own HTML5 creation!',
+        });
       }
     }
-    seededChecked = true;
+
+    // Keep LEGACY_SLUGS referenced clearly for audits
+    void LEGACY_SLUGS;
+    html5SeedChecked = true;
   } catch (error) {
-    console.error('Starter seeding skipped due to error:', error);
+    console.error('HTML5 starter seeding skipped due to error:', error);
   }
 }
 
@@ -378,6 +397,8 @@ export async function listPublicGames(options: {
       category: game.category as GameCategory,
       controlsGuide: game.controlsGuide,
       thumbnailUrl: game.thumbnailUrl,
+      sourceType: 'html5',
+      fileSizeBytes: game.fileSizeBytes || Buffer.byteLength(game.htmlContent || '', 'utf8'),
       isPublished: game.isPublished,
       playsCount: game.playsCount,
       likesCount: game.likesCount,
@@ -455,6 +476,8 @@ export async function getGameBySlugOrId(
       category: row.game.category as GameCategory,
       controlsGuide: row.game.controlsGuide,
       thumbnailUrl: row.game.thumbnailUrl,
+      sourceType: 'html5',
+      fileSizeBytes: row.game.fileSizeBytes || Buffer.byteLength(row.game.htmlContent || '', 'utf8'),
       isPublished: row.game.isPublished,
       playsCount: row.game.playsCount,
       likesCount: row.game.likesCount,
@@ -465,7 +488,7 @@ export async function getGameBySlugOrId(
       creator: mapCreator(row.creator),
       likedByMe,
       favoritedByMe,
-      sceneJson: row.game.sceneJson,
+      htmlContent: row.game.htmlContent,
     };
   } catch (error) {
     console.error('Database getGameBySlugOrId failed:', error);
@@ -481,24 +504,29 @@ export async function createOrUpdateGame(input: {
   category: GameCategory;
   controlsGuide: string;
   thumbnailUrl: string;
-  sceneJson: GameSceneBlueprint;
+  htmlContent: string;
   isPublished: boolean;
 }): Promise<GameDetail> {
   try {
-    const safeTitle = input.title.trim().slice(0, 80) || 'Untitled Arcade Project';
+    const safeTitle = input.title.trim().slice(0, 80) || 'Untitled HTML5 Game';
     const safeDesc = input.description.trim().slice(0, 800);
-    const safeControls = input.controlsGuide.trim().slice(0, 200) || 'WASD / Arrows to Move, Space for Action';
-    const safeCategory: GameCategory = ['Platformer', 'Arcade', 'Puzzle', 'Action'].includes(
-      input.category,
-    )
+    const safeControls =
+      input.controlsGuide.trim().slice(0, 200) ||
+      'Keyboard, mouse, or touch controls inside the game.';
+    const safeCategory: GameCategory = GAME_CATEGORIES.includes(input.category)
       ? input.category
-      : 'Platformer';
+      : 'Arcade';
+    const cleanHtml = input.htmlContent.trim();
+    const fileSizeBytes = Buffer.byteLength(cleanHtml, 'utf8');
+    if (!cleanHtml || fileSizeBytes > 2 * 1024 * 1024) {
+      throw new Error('HTML5 game file must be non-empty and under 2 MB.');
+    }
 
     let savedId: number;
     if (input.id) {
       const existing = await db.select().from(games).where(eq(games.id, input.id)).limit(1);
       if (!existing[0]) {
-        throw new Error('Game project not found.');
+        throw new Error('Game upload not found.');
       }
       if (existing[0].creatorId !== input.creatorId) {
         throw new Error('You do not have permission to edit this game.');
@@ -511,7 +539,10 @@ export async function createOrUpdateGame(input: {
           category: safeCategory,
           controlsGuide: safeControls,
           thumbnailUrl: input.thumbnailUrl,
-          sceneJson: input.sceneJson,
+          sourceType: 'html5',
+          htmlContent: cleanHtml,
+          fileSizeBytes,
+          sceneJson: null,
           isPublished: input.isPublished,
           updatedAt: new Date(),
         })
@@ -529,7 +560,10 @@ export async function createOrUpdateGame(input: {
           category: safeCategory,
           controlsGuide: safeControls,
           thumbnailUrl: input.thumbnailUrl,
-          sceneJson: input.sceneJson,
+          sourceType: 'html5',
+          htmlContent: cleanHtml,
+          fileSizeBytes,
+          sceneJson: null,
           isPublished: input.isPublished,
         })
         .returning();
@@ -540,11 +574,16 @@ export async function createOrUpdateGame(input: {
     if (!full) throw new Error('Unable to reload saved game.');
     return full;
   } catch (error) {
-    if (error instanceof Error && (error.message.includes('permission') || error.message.includes('not found'))) {
+    if (
+      error instanceof Error &&
+      (error.message.includes('permission') ||
+        error.message.includes('not found') ||
+        error.message.includes('HTML5 game file'))
+    ) {
       throw error;
     }
     console.error('Database createOrUpdateGame failed:', error);
-    throw new Error('Failed to save game project.', { cause: error });
+    throw new Error('Failed to save HTML5 game.', { cause: error });
   }
 }
 
@@ -788,7 +827,7 @@ export async function getGlobalLeaderboard(): Promise<LeaderboardEntry[]> {
 
 export async function getUserDashboardData(userId: number) {
   try {
-    const [creationsRows, favoriteRows, recentRows, spritesRows] = await Promise.all([
+    const [creationsRows, favoriteRows, recentRows] = await Promise.all([
       db
         .select({
           game: games,
@@ -834,12 +873,6 @@ export async function getUserDashboardData(userId: number) {
         .where(eq(recentPlays.userId, userId))
         .orderBy(desc(recentPlays.lastPlayedAt))
         .limit(12),
-      db
-        .select()
-        .from(customSprites)
-        .where(eq(customSprites.userId, userId))
-        .orderBy(desc(customSprites.createdAt))
-        .limit(24),
     ]);
 
     const toSummary = (row: {
@@ -853,6 +886,8 @@ export async function getUserDashboardData(userId: number) {
       category: row.game.category as GameCategory,
       controlsGuide: row.game.controlsGuide,
       thumbnailUrl: row.game.thumbnailUrl,
+      sourceType: 'html5',
+      fileSizeBytes: row.game.fileSizeBytes || Buffer.byteLength(row.game.htmlContent || '', 'utf8'),
       isPublished: row.game.isPublished,
       playsCount: row.game.playsCount,
       likesCount: row.game.likesCount,
@@ -867,74 +902,9 @@ export async function getUserDashboardData(userId: number) {
       creations: creationsRows.map(toSummary),
       favorites: favoriteRows.map(toSummary),
       recentPlays: recentRows.map(toSummary),
-      customSprites: spritesRows.map((s): CustomSprite => ({
-        id: s.id,
-        name: s.name,
-        category: s.category,
-        dataUrl: s.dataUrl,
-        createdAt: s.createdAt.toISOString(),
-      })),
     };
   } catch (error) {
     console.error('Database getUserDashboardData failed:', error);
     throw new Error('Failed to load user dashboard.', { cause: error });
-  }
-}
-
-export async function saveCustomSprite(
-  userId: number,
-  name: string,
-  dataUrl: string,
-): Promise<CustomSprite> {
-  try {
-    // Only allow safe raster image data URLs (PNG/JPEG/WEBP/GIF) to prevent SVG XSS
-    const allowedPrefix = /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
-    if (!allowedPrefix.test(dataUrl) || dataUrl.length > 350000) {
-      throw new Error('Please upload a PNG, JPG, GIF, or WEBP image under 250KB.');
-    }
-    const cleanName = name.trim().slice(0, 40) || 'Custom Sprite';
-    const [inserted] = await db
-      .insert(customSprites)
-      .values({
-        userId,
-        name: cleanName,
-        category: 'Custom',
-        dataUrl,
-      })
-      .returning();
-    return {
-      id: inserted.id,
-      name: inserted.name,
-      category: inserted.category,
-      dataUrl: inserted.dataUrl,
-      createdAt: inserted.createdAt.toISOString(),
-    };
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('Please upload')) {
-      throw error;
-    }
-    console.error('Database saveCustomSprite failed:', error);
-    throw new Error('Failed to upload sprite.', { cause: error });
-  }
-}
-
-export async function listUserSprites(userId: number): Promise<CustomSprite[]> {
-  try {
-    const rows = await db
-      .select()
-      .from(customSprites)
-      .where(eq(customSprites.userId, userId))
-      .orderBy(desc(customSprites.createdAt))
-      .limit(24);
-    return rows.map((s) => ({
-      id: s.id,
-      name: s.name,
-      category: s.category,
-      dataUrl: s.dataUrl,
-      createdAt: s.createdAt.toISOString(),
-    }));
-  } catch (error) {
-    console.error('Database listUserSprites failed:', error);
-    throw new Error('Failed to load custom sprites.', { cause: error });
   }
 }
